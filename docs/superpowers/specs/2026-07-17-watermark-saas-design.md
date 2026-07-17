@@ -63,22 +63,23 @@ O processamento é uma Lambda por imagem. Se os arquivos crescerem muito, houver
 ### Upload e processamento
 
 1. A API autentica o usuário e verifica a cota disponível.
-2. A API cria o job e reserva N créditos de forma condicional.
+2. A API cria o job, cria um `asset` pendente para cada URL e reserva N créditos de forma condicional.
 3. O navegador recebe URLs pré-assinadas e envia arquivos diretamente ao S3.
 4. Cada objeto gera uma mensagem na SQS.
-5. O worker valida magic bytes, dimensões e limites; aplica a marca sem recompressão adicional com perdas quando o formato permitir.
-6. O resultado vai para prefixo de saída; o job é concluído e os créditos reservados são consumidos.
+5. O worker aceita somente objeto cuja chave, proprietário, tamanho e checksum correspondam a um `asset` pendente criado pela API. Ele valida magic bytes, dimensões, pixels, frames e limites de memória/tempo antes da decodificação; aplica a marca sem recompressão adicional com perdas quando o formato permitir.
+6. A transição de cada asset é condicional (`pending → processing → completed`), tornando eventos duplicados de S3/SQS inofensivos. O resultado vai para prefixo de saída e os créditos reservados são consumidos uma única vez.
 7. Em falha definitiva, o crédito é devolvido e a mensagem segue para a DLQ após retentativas.
+8. Cada reserva possui TTL. Um reconciliador encerra jobs abandonados, uploads parciais e assets sem evento dentro do prazo, devolvendo apenas os créditos ainda reservados.
 
 ### Cobrança e permissão
 
 1. O usuário inicia checkout criado pela API.
 2. O gateway hospeda a coleta do cartão ou exibe o QR Pix; o aplicativo não manipula dados de cartão.
-3. O webhook, com assinatura verificada e chave de idempotência, confirma o evento.
+3. O webhook é autenticado conforme o mecanismo oficial documentado pelo gateway e tratado com chave de idempotência; a integração deve tolerar duplicação e eventos fora de ordem.
 4. A API grava o evento financeiro imutável e concede ou renova a permissão.
 5. O retorno do navegador após pagamento é apenas informativo; nunca libera créditos.
 
-Cartão permite renovação automática. Para Pix, o padrão do MVP é uma nova cobrança a cada ciclo e liberação após pagamento confirmado; a adoção de Pix Automático depende de disponibilidade contratual e validação posterior do gateway.
+Cartão permite renovação automática. Para Pix, o padrão do MVP é uma nova cobrança a cada ciclo e liberação após pagamento confirmado; a adoção de Pix Automático depende de disponibilidade contratual e validação posterior do gateway. O ciclo deve definir estados explícitos para cancelamento, cobrança vencida, falha de cartão, reembolso, chargeback e período de tolerância. Créditos não usados expiram no fim do ciclo e uma renovação não duplica a permissão em eventos repetidos.
 
 ## Modelo de dados mínimo
 
@@ -96,10 +97,13 @@ Cartão permite renovação automática. Para Pix, o padrão do MVP é uma nova 
 - Separar `uploads/` de `outputs/` para evitar loop de eventos.
 - Validar conteúdo por assinatura binária, não apenas extensão/MIME informado pelo navegador.
 - Limitar tamanho, tipo, quantidade por job, concorrência por conta e taxa de requisições.
+- Adotar CAPTCHA/anti-bot no cadastro e regras de rate limit/revisão para reduzir criação abusiva de contas gratuitas.
+- Executar o worker com IAM mínimo, limite de concorrência, memória/timeout definidos e atualizações regulares de `libvips`. Rejeitar imagens com número excessivo de pixels ou frames para mitigar decompression bombs.
 - SQS DLQ, alarmes para erros, fila crescente e falha de webhook.
 - Lifecycle do S3 para apagar originais em até 24h e resultados em 30 dias.
 - Política de privacidade e termos LGPD: finalidade, prazo de retenção, eliminação e canal de solicitação do titular.
 - Logs devem evitar URLs assinadas, conteúdo de imagens e dados de pagamento.
+- Medir downloads por asset, limitar regeneração de links e criar orçamento/alertas de transferência; a projeção financeira considera apenas um download completo.
 
 ## Economia do plano
 
