@@ -1,0 +1,42 @@
+version: "3.9"
+
+services:
+
+  server1:
+    build:
+      context: ./server1
+    container_name: server1
+    hostname: server1
+    environment:
+      NAME: "SERVER 1"
+      PORT: "8080"
+
+  server2:
+    build:
+      context: ./server2
+    container_name: server2
+    hostname: server2
+    environment:
+      NAME: "SERVER 2"
+      PORT: "8080"
+
+  server3:
+    build:
+      context: ./server3
+    container_name: server3
+    hostname: server3
+    environment:
+      NAME: "SERVER 3"
+      PORT: "8080"
+
+  nginx:
+    image: nginx:latest
+    container_name: nginx
+    depends_on:
+      - server1
+      - server2
+      - server3
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
